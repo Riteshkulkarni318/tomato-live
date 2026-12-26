@@ -9,6 +9,6 @@ const supportSchema = z.object({ question: z.string().trim().min(1).max(2_000), 
 export async function supportRoutes(app: FastifyInstance) {
   app.post('/api/support/ask', { preHandler: app.authenticate, schema: { tags: ['support'], summary: 'Answer an order support question using an LLM tool call or deterministic rules' } }, async (request) => {
     await enforceUserRateLimit(app.redis, request.user.sub, SUPPORT_MAX_REQUESTS, 'support');
-    return answerSupport(app.db, app.config, request.user, parse(supportSchema, request.body));
+    return answerSupport(app.db, app.config, request.user, parse(supportSchema, request.body), app.log);
   });
 }

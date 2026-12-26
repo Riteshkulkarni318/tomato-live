@@ -5,6 +5,17 @@ import type { Role } from '../auth/service.js';
 
 type OrderFacts = { id: string; customer_id: string; restaurant_id: string; rider_id: string | null; status: string; delay_reason: string };
 type Actor = { sub: string; role: Role };
+type Logger = { warn: (obj: Record<string, unknown>, message: string) => void };
+type ToolCall = { id: string; type?: string; function: { name: string; arguments?: string } };
+
+class ProviderError extends Error {
+  constructor(readonly status: number | null, message: string) { super(message); }
+}
+
+export function chatCompletionsUrl(baseUrl: string) { return `${baseUrl.replace(/\/$/, '')}/chat/completions`; }
+export function toolResultMessages(calls: ToolCall[], facts: Pick<OrderFacts, 'status' | 'delay_reason'>) {
+  return calls.map((call) => ({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: JSON.stringify(call.function.name === 'get_order_status' ? { status: facts.status, delay_reason: facts.delay_reason } : { error: 'Tool unavailable' }) }));
+}
 
 export function rulesAnswer(facts: Pick<OrderFacts, 'status' | 'delay_reason'>): string {
   if (facts.status === 'DELIVERED') return 'This order has been delivered.';
@@ -25,25 +36,32 @@ async function llmAnswer(config: Config, facts: OrderFacts, question: string): P
   if (!config.LLM_BASE_URL || !config.LLM_API_KEY || !config.LLM_MODEL) return undefined;
   const baseUrl = config.LLM_BASE_URL;
   const tool = { type: 'function', function: { name: 'get_order_status', description: 'Read the current authorised order status and delay reason.', parameters: { type: 'object', properties: {}, additionalProperties: false } } };
-  const request = async (messages: unknown[]) => fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${config.LLM_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: config.LLM_MODEL, messages, tools: [tool], tool_choice: 'auto', temperature: 0 }) });
+  const request = async (messages: unknown[], withTools: boolean) => {
+    const response = await fetch(chatCompletionsUrl(baseUrl), { method: 'POST', headers: { authorization: `Bearer ${config.LLM_API_KEY}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(8_000), body: JSON.stringify({ model: config.LLM_MODEL, messages, ...(withTools ? { tools: [tool], tool_choice: 'auto' } : {}), temperature: 0 }) });
+    if (!response.ok) {
+      const body = await response.text();
+      let message = body;
+      try { message = (JSON.parse(body) as { error?: { message?: string } }).error?.message ?? body; } catch { /* retain text body */ }
+      throw new ProviderError(response.status, message.slice(0, 200));
+    }
+    return response;
+  };
   const messages: Array<Record<string, unknown>> = [{ role: 'system', content: 'Answer briefly and only from tool data. Do not invent delivery times.' }, { role: 'user', content: question }];
-  const first = await request(messages);
-  if (!first.ok) throw new Error('LLM request failed');
-  const choice = (await first.json() as { choices?: Array<{ message?: { content?: string; tool_calls?: Array<{ id: string; function: { name: string } }> } }> }).choices?.[0]?.message;
+  const first = await request(messages, true);
+  const choice = (await first.json() as { choices?: Array<{ message?: { content?: string; tool_calls?: ToolCall[] } }> }).choices?.[0]?.message;
   if (!choice) throw new Error('LLM response missing choice');
   if (!choice.tool_calls?.length) return choice.content?.trim() || undefined;
   messages.push({ role: 'assistant', content: choice.content ?? '', tool_calls: choice.tool_calls });
-  for (const call of choice.tool_calls) if (call.function.name === 'get_order_status') messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: facts.status, delay_reason: facts.delay_reason }) });
-  const final = await request(messages);
-  if (!final.ok) throw new Error('LLM follow-up failed');
+  messages.push(...toolResultMessages(choice.tool_calls, facts));
+  const final = await request(messages, false);
   return ((await final.json() as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content?.trim()) || undefined;
 }
 
-export async function answerSupport(db: Pool, config: Config, actor: Actor, input: { question: string; orderId?: string }) {
+export async function answerSupport(db: Pool, config: Config, actor: Actor, input: { question: string; orderId?: string }, logger?: Logger) {
   const facts = input.orderId ? await orderFacts(db, input.orderId, actor) : undefined;
   let answer = facts ? rulesAnswer(facts) : 'Please include an order ID so I can check its status.';
   let source = 'rules'; let toolsUsed: string[] = [];
-  if (facts) try { const generated = await llmAnswer(config, facts, input.question); if (generated) { answer = generated; source = 'llm'; toolsUsed = ['get_order_status']; } } catch { /* deterministic rules response remains available */ }
+  if (facts) try { const generated = await llmAnswer(config, facts, input.question); if (generated) { answer = generated; source = 'llm'; toolsUsed = ['get_order_status']; } } catch (error) { logger?.warn({ provider_status: error instanceof ProviderError ? error.status : null, provider_error: error instanceof Error ? error.message.slice(0, 200) : 'Unknown provider error' }, 'LLM support request failed'); }
   await db.query('INSERT INTO support_requests(actor_id, order_id, question, answer, source, tools_used) VALUES($1,$2,$3,$4,$5,$6)', [actor.sub, facts?.id ?? null, input.question, answer, source, JSON.stringify(toolsUsed)]);
   return { answer, source, tools_used: toolsUsed, ...(facts ? { order_id: facts.id, delay_reason: facts.delay_reason } : {}) };
 }
