@@ -45,6 +45,7 @@ export async function buildApp(options: { config?: Config; db?: Pool; redis?: Re
     app.log.error(error);
     return fail(reply, new AppError(500, 'INTERNAL_ERROR', 'An unexpected error occurred'));
   });
+  app.get('/', { schema: { tags: ['system'], summary: 'Redirect to API documentation' } }, async (_request, reply) => reply.redirect('/docs'));
   app.get('/health', { schema: { tags: ['system'], summary: 'Liveness endpoint; does not query dependencies' } }, async () => ({ status: 'ok' }));
   await app.register(authRoutes);
   await app.register(evalRoutes);
