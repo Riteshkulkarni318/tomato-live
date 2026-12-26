@@ -13,7 +13,7 @@
 - Phase 4 tracking: authenticated `GET /api/orders/:id/tracking` SSE emits an initial status/delay/phase-based ETA snapshot, then status and active-rider location updates via Redis. The focused ETA test passed once.
 - Phase 4 support: authenticated `POST /api/support` authorizes an order before exposing facts, asks a configured OpenAI-compatible LLM through the `get_order_status` tool, and falls back to deterministic status/delay rules when the LLM is unavailable. Payment and order transitions persist customer-facing delay reasons. The focused fallback test passed once.
 - README and ARCHITECTURE documentation now describe the current API, worker/recovery boundary, tracking/support design, development-only infrastructure rule, and unverified paths.
-- Protected endpoints now enforce a Redis 120-request/minute limit keyed exclusively by JWT subject (`rate-limit:user:<id>`), never client IP. The focused keying test passed once.
+- Protected endpoints now enforce a Redis 1200-request/minute limit keyed exclusively by JWT subject, never client IP. `POST /api/support/ask` has its own strict 12-request/minute user quota; evaluator actors and the payment webhook are unthrottled. The focused keying test passed once.
 - Final `npm run build` passed. `git diff --check` passed; cloud/database/Redis integration checks were deliberately not rerun.
 
 ## Not done

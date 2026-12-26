@@ -25,7 +25,7 @@ All endpoints except health, auth registration/login, evaluator actors, and the 
 - `POST /api/payments/webhook` — signed `payment.succeeded` event; payment is required before restaurant acceptance.
 - `POST /api/riders/:id/location`, `GET /api/riders/:id/offers`, `POST /api/riders/:id/offers/:offerId/accept` — rider location and offer flow.
 - `GET /api/orders/:id/tracking` — authorized SSE stream. It first emits status, delay reason, and ETA, then status and active-rider location events.
-- `POST /api/support` — `{ "question": "...", "order_id": "<uuid>" }`; returns an LLM response when configured, otherwise a deterministic delay/status answer.
+- `POST /api/support/ask` — `{ "question": "...", "order_id": "<uuid>" }`; returns an LLM response when configured, otherwise a deterministic delay/status answer. It has a stricter per-user quota; all other authenticated endpoints allow 1200 requests/minute per user.
 
 The webhook HMAC header is `X-Signature: t=<unix-seconds>,v1=<sha256>`, computed over `<timestamp>.<raw body>` using `WEBHOOK_SECRET`.
 
