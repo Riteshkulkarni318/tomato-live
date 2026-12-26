@@ -1,4 +1,5 @@
 import { buildApp } from './app.js';
 
 const app = await buildApp();
+await app.dispatch.start();
 await app.listen({ host: '0.0.0.0', port: app.config.PORT });

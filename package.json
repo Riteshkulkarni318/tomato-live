@@ -10,6 +10,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts",
     "test": "vitest run",
+    "test:integration": "vitest run tests/dispatch.integration.test.ts",
     "test:watch": "vitest"
   },
   "engines": { "node": ">=22" },
@@ -20,6 +21,7 @@
     "@fastify/swagger": "^9.4.2",
     "@fastify/swagger-ui": "^5.2.1",
     "bcryptjs": "^2.4.3",
+    "bullmq": "^5.66.4",
     "dotenv": "^16.6.1",
     "fastify": "^5.3.3",
     "ioredis": "^5.6.1",

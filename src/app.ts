@@ -4,22 +4,28 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import rawBody from 'fastify-raw-body';
 import type { Pool } from 'pg';
+import type { Redis } from 'ioredis';
 import { loadConfig, type Config } from './lib/config.js';
 import { AppError, fail } from './lib/errors.js';
 import { createPool } from './db/pool.js';
+import { createRedis } from './lib/redis.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { evalRoutes } from './modules/eval/routes.js';
 import { orderRoutes } from './modules/orders/routes.js';
 import { paymentRoutes } from './modules/payments/routes.js';
+import { DispatchService } from './modules/dispatch/service.js';
+import { riderRoutes } from './modules/riders/routes.js';
 
-export async function buildApp(options: { config?: Config; db?: Pool } = {}): Promise<FastifyInstance> {
+export async function buildApp(options: { config?: Config; db?: Pool; redis?: Redis } = {}): Promise<FastifyInstance> {
   const config = options.config ?? loadConfig();
   const app = Fastify({ logger: config.NODE_ENV === 'test' ? false : { transport: config.NODE_ENV === 'development' ? { target: 'pino-pretty' } : undefined } });
   app.decorate('config', config);
   app.decorate('db', options.db ?? createPool(config));
+  app.decorate('redis', options.redis ?? createRedis(config, config.NODE_ENV === 'test'));
+  app.decorate('dispatch', new DispatchService(app.db, app.redis, config.NODE_ENV !== 'test' || process.env.RUN_INTEGRATION === 'true'));
   await app.register(jwt, { secret: config.JWT_SECRET });
   await app.register(rawBody, { global: false, encoding: false, runFirst: true });
-  await app.register(swagger, { openapi: { info: { title: 'Tomato Live API', version: '0.1.0' }, tags: [{ name: 'auth' }, { name: 'eval' }, { name: 'orders' }, { name: 'payments' }] } });
+  await app.register(swagger, { openapi: { info: { title: 'Tomato Live API', version: '0.1.0' }, tags: [{ name: 'auth' }, { name: 'eval' }, { name: 'orders' }, { name: 'payments' }, { name: 'riders' }] } });
   await app.register(swaggerUi, { routePrefix: '/docs' });
 
   app.decorate('authenticate', async (request) => {
@@ -40,6 +46,7 @@ export async function buildApp(options: { config?: Config; db?: Pool } = {}): Pr
   await app.register(evalRoutes);
   await app.register(orderRoutes);
   await app.register(paymentRoutes);
-  app.addHook('onClose', async () => { if (!options.db) await app.db.end(); });
+  await app.register(riderRoutes);
+  app.addHook('onClose', async () => { await app.dispatch.stop(); if (!options.db) await app.db.end(); if (!options.redis) await app.redis.quit(); });
   return app;
 }

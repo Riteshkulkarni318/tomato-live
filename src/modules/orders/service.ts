@@ -95,6 +95,10 @@ export async function updateOrderStatus(db: Pool, id: string, actor: { sub: stri
     const status = nextStatus(order, actor, requested);
     const timestampColumn: Partial<Record<OrderStatus, string>> = { ACCEPTED: 'accepted_at', READY: 'ready_at', PICKED_UP: 'picked_up_at', DELIVERED: 'delivered_at', CANCELLED: 'cancelled_at' };
     const changed = await client.query<OrderRow>(`UPDATE orders SET status=$2, ${timestampColumn[status]}=now(), updated_at=now() WHERE id=$1 RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, total, items, delivery_lat, delivery_lng, created_at`, [id, status]);
+    if (status === 'DELIVERED' || status === 'CANCELLED') {
+      const released = await client.query<{ rider_id: string }>("UPDATE offers SET status='CANCELLED' WHERE order_id=$1 AND status IN ('PENDING','ACCEPTED') RETURNING rider_id", [id]);
+      for (const offer of released.rows) await client.query('UPDATE riders SET load=GREATEST(load-1,0) WHERE id=$1', [offer.rider_id]);
+    }
     await client.query('INSERT INTO order_events(order_id, actor_id, from_status, to_status) VALUES($1,$2,$3,$4)', [id, actor.sub, order.status, status]);
     await client.query('COMMIT');
     return changed.rows[0]!;

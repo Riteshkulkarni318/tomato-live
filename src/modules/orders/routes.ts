@@ -29,6 +29,9 @@ export async function orderRoutes(app: FastifyInstance) {
   app.get('/api/orders/:id', { preHandler: app.authenticate, schema: { tags: ['orders'], summary: 'Get an order' } }, async (request) => publicOrder(await getOrder(app.db, (request.params as { id: string }).id, request.user)));
   app.post('/api/orders/:id/status', { preHandler: app.authenticate, schema: { tags: ['orders'], summary: 'Change order status' } }, async (request) => {
     const body = parse(statusSchema, request.body);
-    return publicOrder(await updateOrderStatus(app.db, (request.params as { id: string }).id, request.user, body.status as OrderStatus));
+    const order = await updateOrderStatus(app.db, (request.params as { id: string }).id, request.user, body.status as OrderStatus);
+    if (order.status === 'READY') await app.dispatch.enqueue(order.id);
+    if (order.status === 'DELIVERED' || order.status === 'CANCELLED') await app.dispatch.terminal(order.id, order.rider_id);
+    return publicOrder(order);
   });
 }
