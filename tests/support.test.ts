@@ -26,4 +26,13 @@ describe('support provider compatibility', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.groq.com/openai/v1/chat/completions');
     expect(result.source).toBe('llm');
   });
+
+  it('uses the customer’s latest order when order_id is omitted', async () => {
+    const db = { query: vi.fn()
+      .mockResolvedValueOnce({ rows: [{ id: 'latest-order', customer_id: 'customer-1', restaurant_id: 'restaurant-1', rider_id: null, status: 'READY', delay_reason: 'RIDER_SEARCH' }], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 }) } as unknown as Pool;
+    const result = await answerSupport(db, { ...config, LLM_BASE_URL: '', LLM_API_KEY: undefined, LLM_MODEL: undefined }, { sub: 'customer-1', role: 'customer' }, { question: 'Where is it?' });
+    expect((db.query as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toContain('WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 1');
+    expect(result.order_id).toBe('latest-order');
+  });
 });

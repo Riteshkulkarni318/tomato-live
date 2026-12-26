@@ -32,6 +32,11 @@ async function orderFacts(db: Pool, orderId: string, actor: Actor): Promise<Orde
   return order;
 }
 
+async function latestCustomerOrder(db: Pool, customerId: string): Promise<OrderFacts | undefined> {
+  const result = await db.query<OrderFacts>('SELECT id, customer_id, restaurant_id, rider_id, status, delay_reason FROM orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 1', [customerId]);
+  return result.rows[0];
+}
+
 async function llmAnswer(config: { baseUrl: string; apiKey: string; model: string }, facts: OrderFacts, question: string): Promise<string | undefined> {
   const baseUrl = config.baseUrl;
   const tool = { type: 'function', function: { name: 'get_order_status', description: 'Read the current authorised order status and delay reason.', parameters: { type: 'object', properties: {}, additionalProperties: false } } };
@@ -57,10 +62,10 @@ async function llmAnswer(config: { baseUrl: string; apiKey: string; model: strin
 }
 
 export async function answerSupport(db: Pool, config: Config, actor: Actor, input: { question: string; orderId?: string }, logger?: Logger) {
-  const facts = input.orderId ? await orderFacts(db, input.orderId, actor) : undefined;
-  let answer = facts ? rulesAnswer(facts) : 'Please include an order ID so I can check its status.';
+  const facts = input.orderId ? await orderFacts(db, input.orderId, actor) : actor.role === 'customer' ? await latestCustomerOrder(db, actor.sub) : undefined;
+  let answer = facts ? rulesAnswer(facts) : actor.role === 'customer' && !input.orderId ? 'You have no orders yet.' : 'Please include an order ID so I can check its status.';
   let source = 'rules'; let toolsUsed: string[] = [];
-  if (!facts) logger?.warn({ fallback_reason: 'missing_order_id' }, 'Support used rules fallback');
+  if (!facts) logger?.warn({ fallback_reason: actor.role === 'customer' && !input.orderId ? 'no_customer_orders' : 'missing_order_id' }, 'Support used rules fallback');
   else if (!config.LLM_BASE_URL || !config.LLM_API_KEY || !config.LLM_MODEL) logger?.warn({ fallback_reason: 'llm_config_missing', llm_base_url_set: Boolean(config.LLM_BASE_URL), llm_api_key_set: Boolean(config.LLM_API_KEY), llm_model_set: Boolean(config.LLM_MODEL) }, 'Support used rules fallback');
   else try {
     const generated = await llmAnswer({ baseUrl: config.LLM_BASE_URL, apiKey: config.LLM_API_KEY, model: config.LLM_MODEL }, facts, input.question);
