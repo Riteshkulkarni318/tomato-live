@@ -32,3 +32,16 @@ When `ENABLE_EVAL=true`, `POST /api/eval/actors` accepts:
 ```
 
 It returns seven-day JWTs. This endpoint is intended for evaluator/development use only.
+
+## Orders and payments
+
+All order endpoints require `Authorization: Bearer <token>`. Create an order as a customer and supply a unique `Idempotency-Key`:
+
+```json
+POST /api/orders
+{"restaurant_id":"<restaurant UUID>","items":[{"name":"Tomatoes","price":150}],"delivery_location":{"lat":12.97,"lng":77.59}}
+```
+
+Only `restaurant_id` is required. `restaurantId`, `delivery`, `drop`, and `location` are accepted aliases; unknown fields are ignored. `POST /api/orders/:id/status` accepts `{ "status": "ACCEPTED" }` case-insensitively. Payments must be received before a restaurant can accept an order.
+
+`POST /api/payments/webhook` is public but requires `X-Signature: t=<unix-seconds>,v1=<hmac>`. The HMAC is SHA-256 over `<timestamp>.<raw request body>` using `WEBHOOK_SECRET`; only `payment.succeeded` events with `{ "id", "type", "data": { "order_id", "amount" } }` are accepted.

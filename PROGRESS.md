@@ -7,16 +7,19 @@
 - Standard API errors, Zod validation, JWT bearer authentication and role middleware.
 - Register/login, development demo seed, evaluator actor creation, dependency-free health, and Swagger UI.
 - Unit-level API tests for health/docs, auth, authorization, error shape, and evaluator actors; `npm test` and `npm run build` pass.
+- Phase 1D deployment verified on 2026-12-26 at `https://tomato-live-u6vw.onrender.com`: `/health` returned 200 with `{"status":"ok"}`, `/docs` returned Swagger UI, and eval actors created 1 rider, 1 restaurant, and 1 customer with seven-day JWTs.
+- Phase 2: order creation with transactional idempotency, authorized reads, locked role-based status transitions/cancellation, and signed raw-body payment webhooks. Tests cover illegal transitions, parallel same-key creation, forged/stale signature rejection, duplicate events, and wrong payment amount; `npm test` and `npm run build` pass.
 
 ## Not done
 
-- Cloud-development migration/seed and live integration verification are pending because no `.env` was present in the workspace.
+- Local cloud-development migration/seed remains pending because no `.env` was present in the workspace.
 
 ## Next
 
-- Add a development-only `.env`, then run migrations, seed, and the test suite before Phase 1D.
+- Phase 3: locations and dispatch.
 
 ## Assumptions
 
 - Docker Compose is intentionally omitted: local development and tests use cloud development `DATABASE_URL` and `REDIS_URL` values from an untracked `.env`.
 - No production endpoint may be used for migrations, seed, or tests.
+- The deployed service is on Render's Free plan: it can sleep after 15 minutes idle; use an external `/health` monitor every 10 minutes as required by the brief. Render's free tier alone cannot guarantee uninterrupted availability through 31 Jan 2027.

@@ -11,6 +11,9 @@ declare module '@fastify/jwt' {
 }
 
 declare module 'fastify' {
+  interface FastifyRequest {
+    rawBody?: Buffer;
+  }
   interface FastifyInstance {
     db: Pool;
     config: Config;
