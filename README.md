@@ -1,47 +1,40 @@
 # Tomato Live
 
-Fastify backend for dispatch and live order tracking. Phase 0+1 currently provides health, OpenAPI documentation, JWT authentication, demo data, and evaluator actors.
+Fastify/TypeScript backend for paid restaurant orders, rider dispatch, live tracking, and order support.
 
-## Development setup
+## Local development
 
-Create `.env` from `.env.example` and set `DATABASE_URL` and `REDIS_URL` to dedicated cloud **development** instances. Never use production URLs for local work, migrations, seed data, or tests.
+Copy `.env.example` to an untracked `.env`. `DATABASE_URL` and `REDIS_URL` must point to dedicated development services, never production. Docker is not used locally.
 
 ```powershell
 npm install
 Copy-Item .env.example .env
-# edit .env with development-only cloud connection strings and secure local secrets
 npm run migrate
 npm run seed
 npm run dev
 ```
 
-Open `http://localhost:3000/docs`; `GET /health` is dependency-free.
+`GET /health` is dependency-free. OpenAPI is at `/docs`. Production is built remotely from the included Dockerfile.
 
-## Auth endpoints
+## API overview
 
-`POST /api/auth/register` accepts `{ "email", "password", "role" }`, where role is `customer`, `restaurant`, or `rider`; unknown keys are ignored and public registration cannot make admins. `POST /api/auth/login` accepts `{ "email", "password" }`.
+All endpoints except health, auth registration/login, evaluator actors, and the signed payment webhook use `Authorization: Bearer <token>`.
 
-Demo logins are `demo-{admin,customer,restaurant,rider}@tomato.local`, using the matching password environment variables.
+- `POST /api/orders` — customer order creation; requires `Idempotency-Key`.
+- `GET /api/orders/:id`, `POST /api/orders/:id/status` — authorized order reads and state changes.
+- `POST /api/payments/webhook` — signed `payment.succeeded` event; payment is required before restaurant acceptance.
+- `POST /api/riders/:id/location`, `GET /api/riders/:id/offers`, `POST /api/riders/:id/offers/:offerId/accept` — rider location and offer flow.
+- `GET /api/orders/:id/tracking` — authorized SSE stream. It first emits status, delay reason, and ETA, then status and active-rider location events.
+- `POST /api/support` — `{ "question": "...", "order_id": "<uuid>" }`; returns an LLM response when configured, otherwise a deterministic delay/status answer.
 
-## Evaluation actors
+The webhook HMAC header is `X-Signature: t=<unix-seconds>,v1=<sha256>`, computed over `<timestamp>.<raw body>` using `WEBHOOK_SECRET`.
 
-When `ENABLE_EVAL=true`, `POST /api/eval/actors` accepts:
+## Configuration
 
-```json
-{"riders":2,"restaurants":1,"customers":2,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}
-```
+`LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` enable the OpenAI-compatible support integration. It uses an authorised `get_order_status` tool call. If any are absent or the provider fails, support stays available through rules; no provider is required for local development.
 
-It returns seven-day JWTs. This endpoint is intended for evaluator/development use only.
+## Verification status
 
-## Orders and payments
+Focused unit tests have passed once for ETA calculation and the support rules fallback. Existing Phase 3 integration work passed one parallel dispatch/accept case on development services, but late-accept/cancel-race and capacity/Redis-flush checks timed out and remain unverified. SSE, a real LLM provider, and cloud development services have not been end-to-end tested in the current phase.
 
-All order endpoints require `Authorization: Bearer <token>`. Create an order as a customer and supply a unique `Idempotency-Key`:
-
-```json
-POST /api/orders
-{"restaurant_id":"<restaurant UUID>","items":[{"name":"Tomatoes","price":150}],"delivery_location":{"lat":12.97,"lng":77.59}}
-```
-
-Only `restaurant_id` is required. `restaurantId`, `delivery`, `drop`, and `location` are accepted aliases; unknown fields are ignored. `POST /api/orders/:id/status` accepts `{ "status": "ACCEPTED" }` case-insensitively. Payments must be received before a restaurant can accept an order.
-
-`POST /api/payments/webhook` is public but requires `X-Signature: t=<unix-seconds>,v1=<hmac>`. The HMAC is SHA-256 over `<timestamp>.<raw request body>` using `WEBHOOK_SECRET`; only `payment.succeeded` events with `{ "id", "type", "data": { "order_id", "amount" } }` are accepted.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for component boundaries and operational constraints.

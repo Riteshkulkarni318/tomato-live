@@ -94,7 +94,8 @@ export async function updateOrderStatus(db: Pool, id: string, actor: { sub: stri
     if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
     const status = nextStatus(order, actor, requested);
     const timestampColumn: Partial<Record<OrderStatus, string>> = { ACCEPTED: 'accepted_at', READY: 'ready_at', PICKED_UP: 'picked_up_at', DELIVERED: 'delivered_at', CANCELLED: 'cancelled_at' };
-    const changed = await client.query<OrderRow>(`UPDATE orders SET status=$2, ${timestampColumn[status]}=now(), updated_at=now() WHERE id=$1 RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, total, items, delivery_lat, delivery_lng, created_at`, [id, status]);
+    const delayReason: Partial<Record<OrderStatus, string>> = { ACCEPTED: 'RESTAURANT_PREPARING', READY: 'RIDER_SEARCH', PICKED_UP: 'ON_ROUTE', DELIVERED: 'NONE', CANCELLED: 'CANCELLED' };
+    const changed = await client.query<OrderRow>(`UPDATE orders SET status=$2, delay_reason=$3, ${timestampColumn[status]}=now(), updated_at=now() WHERE id=$1 RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, total, items, delivery_lat, delivery_lng, created_at`, [id, status, delayReason[status] ?? order.status]);
     if (status === 'DELIVERED' || status === 'CANCELLED') {
       const released = await client.query<{ rider_id: string }>("UPDATE offers SET status='CANCELLED' WHERE order_id=$1 AND status IN ('PENDING','ACCEPTED') RETURNING rider_id", [id]);
       for (const offer of released.rows) await client.query('UPDATE riders SET load=GREATEST(load-1,0) WHERE id=$1', [offer.rider_id]);

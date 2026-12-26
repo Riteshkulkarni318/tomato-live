@@ -32,6 +32,7 @@ export async function orderRoutes(app: FastifyInstance) {
     const order = await updateOrderStatus(app.db, (request.params as { id: string }).id, request.user, body.status as OrderStatus);
     if (order.status === 'READY') await app.dispatch.enqueue(order.id);
     if (order.status === 'DELIVERED' || order.status === 'CANCELLED') await app.dispatch.terminal(order.id, order.rider_id);
+    await app.redis.publish(`tracking:${order.id}`, JSON.stringify({ type: 'status', order_id: order.id, status: order.status }));
     return publicOrder(order);
   });
 }

@@ -15,6 +15,9 @@ import { orderRoutes } from './modules/orders/routes.js';
 import { paymentRoutes } from './modules/payments/routes.js';
 import { DispatchService } from './modules/dispatch/service.js';
 import { riderRoutes } from './modules/riders/routes.js';
+import { trackingRoutes } from './modules/tracking/routes.js';
+import { supportRoutes } from './modules/support/routes.js';
+import { enforceUserRateLimit } from './lib/rate-limit.js';
 
 export async function buildApp(options: { config?: Config; db?: Pool; redis?: Redis } = {}): Promise<FastifyInstance> {
   const config = options.config ?? loadConfig();
@@ -25,11 +28,12 @@ export async function buildApp(options: { config?: Config; db?: Pool; redis?: Re
   app.decorate('dispatch', new DispatchService(app.db, app.redis, config.NODE_ENV !== 'test' || process.env.RUN_INTEGRATION === 'true'));
   await app.register(jwt, { secret: config.JWT_SECRET });
   await app.register(rawBody, { global: false, encoding: false, runFirst: true });
-  await app.register(swagger, { openapi: { info: { title: 'Tomato Live API', version: '0.1.0' }, tags: [{ name: 'auth' }, { name: 'eval' }, { name: 'orders' }, { name: 'payments' }, { name: 'riders' }] } });
+  await app.register(swagger, { openapi: { info: { title: 'Tomato Live API', version: '0.1.0' }, tags: [{ name: 'auth' }, { name: 'eval' }, { name: 'orders' }, { name: 'payments' }, { name: 'riders' }, { name: 'tracking' }, { name: 'support' }] } });
   await app.register(swaggerUi, { routePrefix: '/docs' });
 
   app.decorate('authenticate', async (request) => {
     try { await request.jwtVerify(); } catch { throw new AppError(401, 'UNAUTHORIZED', 'A valid bearer token is required'); }
+    await enforceUserRateLimit(app.redis, request.user.sub);
   });
   app.decorate('requireRoles', (roles) => async (request) => {
     await app.authenticate(request);
@@ -47,6 +51,8 @@ export async function buildApp(options: { config?: Config; db?: Pool; redis?: Re
   await app.register(orderRoutes);
   await app.register(paymentRoutes);
   await app.register(riderRoutes);
+  await app.register(trackingRoutes);
+  await app.register(supportRoutes);
   app.addHook('onClose', async () => { await app.dispatch.stop(); if (!options.db) await app.db.end(); if (!options.redis) await app.redis.quit(); });
   return app;
 }

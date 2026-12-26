@@ -26,7 +26,7 @@ export async function applyPayment(db: Pool, event: PaymentEvent): Promise<{ dup
     if (found.total !== event.data.amount) throw new AppError(422, 'PAYMENT_AMOUNT_MISMATCH', 'Payment amount does not match order total');
     const inserted = await client.query('INSERT INTO payment_events(id, order_id, amount, event_type) VALUES($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING RETURNING id', [event.id, found.id, event.data.amount, event.type]);
     if (!inserted.rowCount) { await client.query('COMMIT'); return { duplicate: true }; }
-    if (found.payment_status !== 'PAID') await client.query("UPDATE orders SET payment_status='PAID', updated_at=now() WHERE id=$1", [found.id]);
+    if (found.payment_status !== 'PAID') await client.query("UPDATE orders SET payment_status='PAID', delay_reason='RESTAURANT_PREPARING', updated_at=now() WHERE id=$1", [found.id]);
     await client.query('COMMIT');
     return { duplicate: false };
   } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
