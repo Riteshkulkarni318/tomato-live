@@ -32,12 +32,11 @@ async function orderFacts(db: Pool, orderId: string, actor: Actor): Promise<Orde
   return order;
 }
 
-async function llmAnswer(config: Config, facts: OrderFacts, question: string): Promise<string | undefined> {
-  if (!config.LLM_BASE_URL || !config.LLM_API_KEY || !config.LLM_MODEL) return undefined;
-  const baseUrl = config.LLM_BASE_URL;
+async function llmAnswer(config: { baseUrl: string; apiKey: string; model: string }, facts: OrderFacts, question: string): Promise<string | undefined> {
+  const baseUrl = config.baseUrl;
   const tool = { type: 'function', function: { name: 'get_order_status', description: 'Read the current authorised order status and delay reason.', parameters: { type: 'object', properties: {}, additionalProperties: false } } };
   const request = async (messages: unknown[], withTools: boolean) => {
-    const response = await fetch(chatCompletionsUrl(baseUrl), { method: 'POST', headers: { authorization: `Bearer ${config.LLM_API_KEY}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(8_000), body: JSON.stringify({ model: config.LLM_MODEL, messages, ...(withTools ? { tools: [tool], tool_choice: 'auto' } : {}), temperature: 0 }) });
+    const response = await fetch(chatCompletionsUrl(baseUrl), { method: 'POST', headers: { authorization: `Bearer ${config.apiKey}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(8_000), body: JSON.stringify({ model: config.model, messages, ...(withTools ? { tools: [tool], tool_choice: 'auto' } : {}), temperature: 0 }) });
     if (!response.ok) {
       const body = await response.text();
       let message = body;
@@ -61,7 +60,13 @@ export async function answerSupport(db: Pool, config: Config, actor: Actor, inpu
   const facts = input.orderId ? await orderFacts(db, input.orderId, actor) : undefined;
   let answer = facts ? rulesAnswer(facts) : 'Please include an order ID so I can check its status.';
   let source = 'rules'; let toolsUsed: string[] = [];
-  if (facts) try { const generated = await llmAnswer(config, facts, input.question); if (generated) { answer = generated; source = 'llm'; toolsUsed = ['get_order_status']; } } catch (error) { logger?.warn({ provider_status: error instanceof ProviderError ? error.status : null, provider_error: error instanceof Error ? error.message.slice(0, 200) : 'Unknown provider error' }, 'LLM support request failed'); }
+  if (!facts) logger?.warn({ fallback_reason: 'missing_order_id' }, 'Support used rules fallback');
+  else if (!config.LLM_BASE_URL || !config.LLM_API_KEY || !config.LLM_MODEL) logger?.warn({ fallback_reason: 'llm_config_missing', llm_base_url_set: Boolean(config.LLM_BASE_URL), llm_api_key_set: Boolean(config.LLM_API_KEY), llm_model_set: Boolean(config.LLM_MODEL) }, 'Support used rules fallback');
+  else try {
+    const generated = await llmAnswer({ baseUrl: config.LLM_BASE_URL, apiKey: config.LLM_API_KEY, model: config.LLM_MODEL }, facts, input.question);
+    if (generated) { answer = generated; source = 'llm'; toolsUsed = ['get_order_status']; }
+    else logger?.warn({ fallback_reason: 'llm_empty_response' }, 'Support used rules fallback');
+  } catch (error) { logger?.warn({ fallback_reason: 'llm_provider_error', provider_status: error instanceof ProviderError ? error.status : null, provider_error: error instanceof Error ? error.message.slice(0, 200) : 'Unknown provider error' }, 'Support used rules fallback'); }
   await db.query('INSERT INTO support_requests(actor_id, order_id, question, answer, source, tools_used) VALUES($1,$2,$3,$4,$5,$6)', [actor.sub, facts?.id ?? null, input.question, answer, source, JSON.stringify(toolsUsed)]);
   return { answer, source, tools_used: toolsUsed, ...(facts ? { order_id: facts.id, delay_reason: facts.delay_reason } : {}) };
 }
